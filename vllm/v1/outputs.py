@@ -14,6 +14,19 @@ from vllm.compilation.cuda_graph import CUDAGraphStat
 from vllm.utils.torch_utils import PIN_MEMORY
 from vllm.v1.core.sched.output import SchedulerOutput
 
+
+def h2o_residual_layers_from_env(raw: str | None = None) -> tuple[int, ...]:
+    """H2O residual router: VLLM_H2O_RESIDUAL_LAYERS (e.g. "29,44,59,73") as the runner and the response field use it:
+    comma-separated, blank entries ignored, duplicates dropped, sorted ascending (the aux hidden states arrive in forward
+    order, and the response lists the layers in this order). A non-integer entry raises ValueError (fails the engine
+    start). Empty or unset = capture off."""
+    import os
+
+    if raw is None:
+        raw = os.environ.get("VLLM_H2O_RESIDUAL_LAYERS", "")
+    return tuple(sorted({int(x) for x in raw.split(",") if x.strip()}))
+
+
 if TYPE_CHECKING:
     from vllm.distributed.aux_output_connector.connector import AuxRequestOutput
     from vllm.distributed.ec_transfer.ec_connector.base import ECConnectorWorkerMetadata
@@ -288,6 +301,9 @@ class ModelRunnerOutput:
     prompt_logprobs_dict: dict[str, LogprobsTensors | None] = field(
         default_factory=dict
     )
+    # H2O residual router: req_id -> float16 bytes of the residual stream at the last prompt token, [L, d], for requests
+    # that asked for it; set once, in the step their prompt completes
+    residual_features_dict: dict[str, bytes] = field(default_factory=dict)
 
     # req_id -> [num_scored_rows, num_token_ids] prompt_logprob_token_ids scores.
     prompt_token_id_logprobs_dict: dict[str, torch.Tensor] = field(default_factory=dict)

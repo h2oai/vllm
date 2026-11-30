@@ -2491,4 +2491,13 @@ def compile_factors() -> dict[str, object]:
     for var in ray_noset_env_vars:
         factors[var] = normalize_value(os.getenv(var))
 
+    # H2O residual router: the layer list changes the compiled graph's outputs (aux hidden states), but it is not a
+    # registered vLLM env var; without it here a cached capture-off graph (or one for another list) would be loaded
+    # for a capture-on start. Added only when the list is non-empty, so a capture-off start keeps its cache key.
+    _h2o_layers = sorted(
+        {int(x) for x in os.environ.get("VLLM_H2O_RESIDUAL_LAYERS", "").split(",") if x.strip()}
+    )
+    if _h2o_layers:
+        factors["VLLM_H2O_RESIDUAL_LAYERS"] = normalize_value(",".join(map(str, _h2o_layers)))
+
     return factors

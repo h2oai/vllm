@@ -1017,3 +1017,44 @@ def windowed_attention_layer_names(vllm_config: VllmConfig) -> set[str]:
         if windowed:
             out.add(name)
     return out
+
+
+def h2o_num_decoder_layers(model: Any) -> int | None:
+    """H2O residual router: the decoder layer count of the model whose aux hidden states are captured (the text
+    decoder of a multimodal wrapper: get_language_model(), then its inner `.model`, as
+    SupportsEagle3.set_aux_hidden_state_layers resolves it). None when it cannot be read."""
+    m = model
+    get_lm = getattr(m, "get_language_model", None)
+    if callable(get_lm):
+        try:
+            m = get_lm()
+        except Exception:  # noqa: BLE001 - a wrapper without a language model
+            m = model
+    holder = getattr(m, "model", m)
+    layers = getattr(holder, "layers", None)
+    if layers is None:
+        return None
+    try:
+        return len(layers)
+    except TypeError:
+        return None
+
+
+def h2o_check_residual_layers(model: Any, layers: Sequence[int]) -> None:
+    """H2O residual router: refuse (at engine start) a layer list the model cannot return in full. Layer i is the
+    residual stream ENTERING decoder layer i (the output of layers 0..i-1, hidden + residual); valid i are
+    1..num_layers (num_layers = after the last layer, before the final norm). A layer above num_layers would silently
+    return fewer vectors than listed (and a wrong `dim` in the response); layer 0 is the embedding output, which
+    aliases the first layer's residual buffer that the next fused add-RMSNorm updates in place."""
+    bad = [i for i in layers if i < 1]
+    if bad:
+        raise ValueError(
+            f"VLLM_H2O_RESIDUAL_LAYERS: layers {bad} not supported (valid: 1..num_layers; layer 0 is the embedding)"
+        )
+    n = h2o_num_decoder_layers(model)
+    if n is not None:
+        over = [i for i in layers if i > n]
+        if over:
+            raise ValueError(
+                f"VLLM_H2O_RESIDUAL_LAYERS: layers {over} exceed the model's {n} decoder layers (valid: 1..{n})"
+            )
